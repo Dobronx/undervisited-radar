@@ -1,48 +1,57 @@
 # Undervisited Radar
 
-An offline forecaster for the make.fun bounty "Undervisited Radar: Rank
-the Next Roblox Breakout". It reads one snapshot of game records and
-names the games under 25,000 total visits most likely to reach 100,000
-total visits within the 30 days after the snapshot.
+Ranks the Roblox games in a snapshot that sit under 25,000 total visits by
+how likely they are to pass 100,000 visits within the next 30 days, and
+writes the top candidates (at most 10, possibly none) as a ranked shortlist.
 
-## How it runs
+Built for make.fun's "Undervisited Radar: Rank the Next Roblox Breakout"
+bounty ($500 in USDC):
+https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4
+Repository: https://github.com/Dobronx/undervisited-radar
+Referral code: 0j1kzyhy
 
-The grader runs `main.py` (Python 3.13, standard library only) once per
-test case with the case mounted at `/input/<id>.in`; the program writes
-`{"ranked": [...]}` to `/output/<id>.out` — at most 10 eligible game
-ids, surest first, possibly an empty list. `INPUT_DIR` / `OUTPUT_DIR`
-environment variables override the two folders for local runs. A run
-takes well under a second and is byte-for-byte deterministic.
+## How to run
 
-## How it decides
+Python 3.13, standard library only, no network. The program reads every
+`<id>.in` snapshot in `/input` and writes `{"ranked": [...]}` to the matching
+`/output/<id>.out`. The directories can be overridden with the `INPUT_DIR`
+and `OUTPUT_DIR` environment variables. Runs are deterministic: two runs
+over the same snapshot write the same bytes.
 
-Fitted offline on the 12 public practice snapshots shipped in the
-bounty kit (weights are constants in `main.py`):
+## How it works
 
-1. **Features** per eligible game: recent daily level (mean of the last
-   3 days), last day, a log-linear growth slope over the days with
-   visits, a 30-day growth projection, a one-day-spike measure (a lone
-   spike day is not allowed to set the level, because spikes fade),
-   favorites share, average session length, age, plus two whole-week
-   regime features — platform-wide drift and the median slope of
-   established games — because quiet, normal and viral weeks behave
-   differently.
-2. **Margin**: a ridge regression on `log1p(visits gained over the next
-   30 days)` yields z, how many residual standard deviations the game's
-   projected gain sits above the gain it still needs.
-3. **Probability**: a logistic model over the features plus z estimates
-   each game's breakout probability.
-4. **List length**: a seeded Monte-Carlo over the top 40 candidates'
-   probabilities (plus a Poisson background for the rest) picks the
-   list length 0–10 with the highest expected contest score. A longer
-   list dilutes the score when few games break out, and any pick scores
-   zero on a week where nothing breaks out, so the answer can be the
-   empty list.
+1. **Trajectory features** per eligible game (visits < 25,000): recent daily
+   level, log-scale growth slopes over 14 and 7 days, acceleration, momentum,
+   a spike-guarded 30-day projection of the daily level (the growth slope is
+   shrunk toward flat when few days carry visits, and a lone spike day may
+   not set the level), favorites share, average session length, age, and how
+   far the game sits from the 100,000 mark.
+2. **Week-regime features** shared by the snapshot: the platform's drift,
+   the median slope of established (>= 25,000 visits) games, the median
+   slope of all games, and the share of eligible games running hot — plus
+   interactions between a game's projection and the regime, because the
+   same rocket fizzles in a dead week and flies in a viral one.
+3. **Two fitted models** (weights are constants in `main.py`, fitted offline
+   on the 12 public practice snapshots whose 30-day outcomes ship with the
+   bounty kit): a ridge regression predicting log1p(next-30-day gain),
+   whose margin over the gain a game still needs — in residual sigmas — is
+   the game's z; and a logistic model over the features, z and Phi(z)
+   giving a breakout probability for every eligible game.
+4. **Pick-length policy**: a seeded Monte-Carlo samples breakout sets from
+   those probabilities (with a Poisson background for the field beyond the
+   top 40) and picks the list length 0–10 with the best expected contest
+   pass profile. Quiet weeks therefore get short lists, viral weeks full
+   ones, and a week where nothing is likely to break out gets an empty
+   list — which is the only answer that scores on such a week.
+5. **Tiny snapshots** (at most 5 eligible games, the shape of the brief's
+   worked example) bypass the model: every game whose own projection
+   clears 100,000 is named.
 
-On the 12 practice snapshots this scores 1.00, 1.00, 1.00 on the three
-no-breakout weeks and passes the 0.4 bar on 5 of the 9 breakout weeks
-(the other four score 0.21–0.27); the brief's worked example is answered
-exactly. Known limits: games that are flat at the snapshot and only
-start rising inside the following 30 days leave no signal to find, and
-very young launches are intrinsically hard to call — the model misses
-some of both, as the practice results show.
+## Known limits
+
+- Some games are flat at the snapshot and only start rising inside the 30
+  days after it; nothing in the snapshot shows them, and no program can
+  name them reliably.
+- The fitted weights come from 12 simulated practice weeks, so they carry
+  that sample's noise; the model is deliberately regularised and its
+  list-length policy is conservative on borderline weeks.
